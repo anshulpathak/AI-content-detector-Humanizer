@@ -1,67 +1,35 @@
-# utils/citation_utils.py
 import re
-import nltk
-from nltk.tokenize import sent_tokenize
-from utils.model_loaders import load_paraphrase_model
 
-nltk.download('punkt', quiet=True)
-
-# A refined regex to match typical APA-like references (e.g., (Karaman & Frazzoli, 2011, pp. 83–86))
-CITATION_PATTERN = re.compile(
+# Citation regex pattern for APA-like citations
+CITATION_REGEX = re.compile(
     r"\(\s*[A-Za-z&\-,\.\s]+(?:et al\.\s*)?,\s*\d{4}(?:,\s*(?:pp?\.\s*\d+(?:-\d+)?))?\s*\)"
 )
 
-def extract_citations(sentence):
-    """Replace APA-like references with placeholders [[REF_x]] and return mapping."""
-    references = CITATION_PATTERN.findall(sentence)
-    mapping = {}
-    replaced = sentence
-    for i, ref in enumerate(references, start=1):
+PLACEHOLDER_REGEX = re.compile(r"\[\s*\[\s*REF_(\d+)\s*\]\s*\]")
+
+def extract_citations(text):
+    """
+    Replace APA-like references with placeholders [[REF_1]], [[REF_2]], etc.
+    Returns replaced_text and placeholder_map.
+    """
+    refs = CITATION_REGEX.findall(text)
+    placeholder_map = {}
+    replaced_text = text
+    for i, r in enumerate(refs, start=1):
         placeholder = f"[[REF_{i}]]"
-        mapping[placeholder] = ref
-        replaced = replaced.replace(ref, placeholder, 1)
-    return replaced, mapping
+        placeholder_map[placeholder] = r
+        replaced_text = replaced_text.replace(r, placeholder, 1)
+    return replaced_text, placeholder_map
 
-def restore_citations(paraphrased, mapping):
-    """Restore original citations from placeholders."""
-    result = paraphrased
-    for placeholder, ref in mapping.items():
-        result = result.replace(placeholder, ref)
-    return result
-
-def rewrite_sentence_preserving_citations(sentence):
+def restore_citations(text, placeholder_map):
     """
-    Rewrite a single sentence using a T5-based paraphraser while preserving APA citations.
+    Put original references back into the text.
     """
-    replaced, mapping = extract_citations(sentence)
-    if not replaced.strip():
-        return sentence
+    def replace_placeholder(match):
+        # match.group(1) contains the numeric index captured from the placeholder
+        idx = match.group(1)
+        key = f"[[REF_{idx}]]"
+        return placeholder_map.get(key, match.group(0))
 
-    prompt = (
-        "Rewrite the following sentence to be more natural while preserving all details and references exactly. "
-        "Do NOT remove, alter, or reposition placeholders like [[REF_x]].\n\n"
-        f"Original: {replaced}"
-    )
-
-    paraphraser = load_paraphrase_model()
-    output = paraphraser(
-        prompt,
-        do_sample=True,
-        temperature=0.9,
-        top_p=0.95,
-        max_length=256,
-        min_length=len(replaced.split()),
-        max_new_tokens=256
-    )
-    paraphrased = output[0]["generated_text"].strip()
-    final_sentence = restore_citations(paraphrased, mapping)
-    return final_sentence
-
-def rewrite_text_preserving_citations(original_text):
-    """Rewrite input text sentence-by-sentence, preserving APA citations."""
-    sentences = sent_tokenize(original_text)
-    output_sentences = []
-    for s in sentences:
-        new_s = rewrite_sentence_preserving_citations(s)
-        output_sentences.append(new_s)
-    return " ".join(output_sentences)
+    restored = PLACEHOLDER_REGEX.sub(replace_placeholder, text)
+    return restored
